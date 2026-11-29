@@ -122,7 +122,7 @@ def guardar_logs_multiples(lista_logs):
     
     except Exception as error:
         print(f"Error al guardar logs: {error}")
-        return contador # Devolvemos cuantos logs se pudieron guardar antes de que surja el problema.
+        return 0 # Si falla el lote, la transaccion se revierte.
 
 #============================
 # OBTENER LOGS USANDO FILTROS
