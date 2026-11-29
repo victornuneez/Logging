@@ -9,6 +9,7 @@ Simula estos eventos:
 - Problemas de conectividad
 """
 
+import os
 import requests
 import random
 from datetime import datetime
@@ -19,7 +20,7 @@ import time
 # ==========================
 
 NOMBRE_SERVICIO = "EmailService"
-TOKEN = "Token EMAIL_SERVICE_2024"
+TOKEN = "Token " + os.environ.get("EMAIL_LOG_TOKEN", "").strip()
 URL_SERVIDOR = "http://localhost:5000/logs"
 
 INTERVALO_MIN = 4
@@ -109,17 +110,19 @@ def enviar_log(log):
 
 # Bucle principal que genera y envía logs
 def ejecutar_servicio():
+    if TOKEN == 'Token ':
+        raise RuntimeError('Configura EMAIL_LOG_TOKEN antes de iniciar el servicio.')
     
     print("=" * 70)
     print(f"{NOMBRE_SERVICIO} INICIADO")
     print("=" * 70)
     print(f"Servidor destino: {URL_SERVIDOR}")
-    print(f"Token: {TOKEN[:25]}...")
     print(f"Intervalo: {INTERVALO_MIN}-{INTERVALO_MAX} segundos")
     print(f"Presiona Ctrl+C para detener")
     print("=" * 70 + "\n")
     
     contador = 0
+    enviados = 0
     
     try:
         while True:
@@ -128,7 +131,8 @@ def ejecutar_servicio():
             log = generar_log()
             
             print(f"\n Enviando log #{contador}")
-            enviar_log(log)
+            if enviar_log(log):
+                enviados += 1
             print()
             
             espera = random.randint(INTERVALO_MIN, INTERVALO_MAX)
@@ -138,7 +142,7 @@ def ejecutar_servicio():
     except KeyboardInterrupt:
         print(f"\n{'='*70}")
         print(f"{NOMBRE_SERVICIO} DETENIDO")
-        print(f"Total de logs enviados: {contador}")
+        print(f"Total de logs guardados: {enviados} de {contador} intentos")
         print("="*70)
 
 

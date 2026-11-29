@@ -9,6 +9,7 @@ Simula estos eventos:
 """
 
 # Este modulo sirve para hacer peticiones HTTP, lo usamos para enviar logs al servidor(app.py)
+import os
 import requests
 
 # Con el modulo random podemos enviar logs aleatorios al servidor para simular cualquier caso que pueda ocurrir en la vida real.
@@ -28,7 +29,7 @@ import time
 NOMBRE_SERVICIO = "AuthService"
 
 # Definimos un token valido, que autoriza a nuestro servicio simulado ingresar al servidor.(tiene que ser un token valido del servidor)
-TOKEN = "Token AUTH_SERVICE_2024"
+TOKEN = "Token " + os.environ.get("AUTH_LOG_TOKEN", "").strip()
 
 # Definimos la URL a donde el servicio debe enviar sus logs y con que funcion especifica del servidor debe comunicarse(ENDPOINT:"/logs").
 URL_SERVIDOR = "http://localhost:5000/logs"
@@ -142,17 +143,19 @@ def enviar_log(log):
 
 # Esta funcion genera y envia logs continuamente.
 def ejecutar_servicio():
+    if TOKEN == 'Token ':
+        raise RuntimeError('Configura AUTH_LOG_TOKEN antes de iniciar el servicio.')
     
     print("=" * 70)
     print(f"{NOMBRE_SERVICIO} INICIADO")
     print("=" * 70)
     print(f"Servidor destino: {URL_SERVIDOR}")
-    print(f"Token: {TOKEN}")
     print(f"Intervalo: {INTERVALO_MIN}-{INTERVALO_MAX} segundos")
     print("Presiona Ctrl+C para detener")
     print("=" * 70 + "\n")
 
     contador = 0
+    enviados = 0
 
     # Bucle infinito para generar y enviar logs hasta que el usuario lo detenga.
     try:
@@ -162,7 +165,8 @@ def ejecutar_servicio():
             log = generar_log()
 
             print(f"Enviando log {contador}")
-            enviar_log(log)
+            if enviar_log(log):
+                enviados += 1
             print()
 
             # Generamos un numero aleatorio entre el min y el maximo, de espera para enviar el proximo log.
@@ -172,9 +176,9 @@ def ejecutar_servicio():
 
     # Atrapa el error especial cuando el usuario detiene el programa desde el teclado(Ctrl+C). Sirve para detener limpiamente el programa.
     except KeyboardInterrupt:
-        print(f"\n{"="*70}")
+        print('\n' + '=' * 70)
         print(f"{NOMBRE_SERVICIO} DETENIDO")
-        print(f"Total de logs enviados: {contador}")
+        print(f"Total de logs guardados: {enviados} de {contador} intentos")
         print("=" * 70)
 
 # Sirve para que solo se ejecute este script completo solo si se ejecuta directamente, evita que este servicio se ejecute automaticamente cuando es importado.
