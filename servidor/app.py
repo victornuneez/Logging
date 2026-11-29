@@ -10,6 +10,7 @@ FUNCIONALIDADES:
 
 # Se importa del modulo flask la clase Flask, sirve para crear y gestionar el servidor.
 from flask import Flask
+from datetime import datetime
 
 # Importamos del modulo flask, "el objeto request" que permite al servidor acceder a todos los datos de las peticiones HTTP que envien los servicios o clientes.
 from flask import request
@@ -26,6 +27,31 @@ from tokensvalidos import validar_token, obtener_servicios
 # Creamos y preparamos el servidor web (objeto) Flask, con 'name' le decimos que desde aca comienza el archivo principal y aca esta todos los recursos que necesita.
 app = Flask(__name__)
 
+
+# Validamos la estructura y el contenido antes de guardar.
+CAMPOS = ("timestamp", "service", "severity", "message")
+NIVELES = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+FORMATO_FECHA = "%Y-%m-%d %H:%M:%S"
+
+def fecha_valida(valor):
+    try:
+        return datetime.strptime(valor, FORMATO_FECHA).strftime(FORMATO_FECHA) == valor
+    except (TypeError, ValueError):
+        return False
+
+def validar_log(log, servicio):
+    if not isinstance(log, dict):
+        return "Cada log debe ser un objeto JSON", 400
+    for campo in CAMPOS:
+        if not isinstance(log.get(campo), str) or not log[campo].strip():
+            return f"Campo requerido o invalido: {campo}", 400
+    if log["service"] != servicio:
+        return "El servicio no coincide con el token autorizado", 403
+    if log["severity"] not in NIVELES:
+        return "Nivel de severidad invalido", 400
+    if not fecha_valida(log["timestamp"]):
+        return "Timestamp invalido: usa YYYY-MM-DD HH:MM:SS", 400
+    return None
 
 #=============================
 # ENDPOINT 1: PAGINA DE INICIO 
@@ -45,7 +71,7 @@ def inicio():
         "endpoints": {
             "raiz": "GET /",
             "recibir_logs": "POST /logs (requiere autenticacion)",
-            "consultar_logs": "GET /logs (filtros opcionales)"
+            "consultar_logs": "GET /logs (token administrativo, filtros opcionales)"
         },
         
         # Mostramos todos los servicios que estan enviando logs al servidor con la funcion 'obtener_servicios'.
@@ -89,7 +115,7 @@ def recibir_logs():
 # RECIBIR DATOS
 #--------------
     # Agarramos el cuerpo(body) de la peticion y lo convertimos y guardamos en un diccionario de python.
-    datos = request.get_json()
+    datos = request.get_json(silent=True)
 
     # filtro para no intentar procesar un log vacio.
     if not datos: 
@@ -108,15 +134,10 @@ def recibir_logs():
     
     # Condicional que verifica que datos sea un diccionario, si es un diccionario significa que datos contiene un solo log. 
     if isinstance(datos, dict):
-        # Lista con los nombres de los campos obligatorios que los servicios o clientes deben enviar en el body.
-        campos_requeridos = ['timestamp', 'service', 'severity', 'message']
-
-        # Este bucle recorre la lista uno por uno y revisa si cada campo esta en el diccionario datos.(Si falta alguno devuelve un JSON con el error)
-        for campo in campos_requeridos:
-            if campo not in datos:
-                return jsonify({
-                    "Error": f"Falta el campo requerido: {campo}"
-                }), 400
+        error = validar_log(datos, servicio_autorizado)
+        if error:
+            mensaje, codigo = error
+            return jsonify({"Error": mensaje}), codigo
 
         # El log recibido paso las validaciones y tiene los campos correctos entonces procedemos a guardar todos sus campos en la base de datos.
         exito = guardar_log(
@@ -145,21 +166,16 @@ def recibir_logs():
     #---------------------------------------------
     # Se verifica si datos es una lista, si es una lista entonces contiene una lista de diccionario de logs.
     elif isinstance(datos, list):
-        # Lista con los campos obligatorios que deben tener los body de los logs que se recibieron.
-        campos_requeridos = ['timestamp', 'service', 'severity', 'message']
-
-        # Recorremos cada log que vino en la lista 'datos'. "i" es el numero de log y 'log' el contenido de cada log
         for i, log in enumerate(datos):
-
-            # Se recorre cada campo obligatorio y se verifica que cada log tenga cada campo requerido, si no tienen se devuelve un mensaje indicando que log no tiene un campo re.
-            for campo in campos_requeridos:
-                if campo not in log:
-                    return jsonify({
-                        "Error": f"Log #{i+1}: Falta el campo {campo}"
-                    }), 400 # Codigo 400: Falta algo que debia venir.
+            error = validar_log(log, servicio_autorizado)
+            if error:
+                mensaje, codigo = error
+                return jsonify({"Error": f"Log #{i+1}: {mensaje}"}), codigo
 
         # Guarda todos los logs en la base de datos una vez validados. Y devuelve cuantos logs se guardaron correctamente.
         cantidad_guardada = guardar_logs_multiples(datos)
+        if cantidad_guardada != len(datos):
+            return jsonify({"Error": "No se pudo guardar el lote"}), 500
 
         # Devolvemos una respuesta HTTP en formato json al servicio que hizo la peticion, contando cuantos logs se guardaron, quien los envio y cuantos llegaron.
         return jsonify({
@@ -187,6 +203,12 @@ def consultar_logs():
         GET /logs?timestamp_start=2025-11-29%2000:00:00 
     """
 
+    token = request.headers.get("Authorization")
+    if not token:
+        return jsonify({"Error": "Falta el header Authorization"}), 401
+    if validar_token(token) != "AdminService":
+        return jsonify({"Error": "Se requiere el token administrativo"}), 403
+
     # Este bloque se ejecuta cuando un cliente o servicio hace una consulta con filtros de los logs guardados en el servidor. 
     # estas variables toman el valor del filtro que se solicita.
     timestamp_start = request.args.get('timestamp_start')
@@ -194,12 +216,22 @@ def consultar_logs():
     received_at_start = request.args.get('received_at_start')
     received_at_end = request.args.get('received_at_end')
 
-    logs = obtener_logs(
-        timestamp_start = timestamp_start,
-        timestamp_end = timestamp_end,
-        received_at_start = received_at_start,
-        received_at_end = received_at_end
-    )
+    for inicio, fin in [(timestamp_start, timestamp_end), (received_at_start, received_at_end)]:
+        if any(valor is not None and not fecha_valida(valor) for valor in (inicio, fin)):
+            return jsonify({"Error": "Formato de fecha invalido: YYYY-MM-DD HH:MM:SS"}), 400
+        if inicio and fin and inicio > fin:
+            return jsonify({"Error": "El inicio del rango debe ser anterior al fin"}), 400
+
+    try:
+        logs = obtener_logs(
+            timestamp_start=timestamp_start,
+            timestamp_end=timestamp_end,
+            received_at_start=received_at_start,
+            received_at_end=received_at_end
+        )
+    except Exception:
+        app.logger.exception("Error al consultar los logs")
+        return jsonify({"Error": "Error al consultar la base de datos"}), 500
 
     # Se devuelve la respuesta a la peticion con filtros que realizo el cliente o servicio en formato JSON.
     return jsonify({
@@ -218,17 +250,10 @@ def consultar_logs():
 # evita que cuando alguin importa el archivo y solo quiera usar una funcion, se ejecute todo el codigo del servidor.
 if __name__ =='__main__':
     print("SERVIDOR DE LOGGING DISTRIBUIDO\n")
-    print("URL: http//localhost:5000")
+    print("URL: http://localhost:5000")
     print("\nENDPOINTS DISPONIBLES:")
     print("GET  /     -> Información del servidor")
     print("POST /logs -> Recibir logs (requieren un token de autorizacion)")
     print("GET  /logs -> Consultar logs (filtros opcionales)")
-    print("\nTOKENS VÁLIDOS:")
-    print("   - Token AUTH_SERVICE_2024    -> AuthService")
-    print("   - Token PAYMENT_SERVICE_2024 -> PaymentService")
-    print("   - Token EMAIL_SERVICE_2024   -> EmailService")
-
-# Arrancamos el servidor,(host='0.0.0.0') permite que el servidor acepte conexiones de cualquier IP.
-# En el puerto 5000 el servidor esta escuchando las peticiones. 
-# (debug=True) muestra errores y recarga cambios automaticamente.
-app.run(debug=True, port=5000, host='0.0.0.0')
+    print("GET /logs requiere el token administrativo configurado.")
+    app.run(debug=False, port=5000, host="127.0.0.1")
