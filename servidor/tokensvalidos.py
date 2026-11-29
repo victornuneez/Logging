@@ -4,12 +4,22 @@ Cada servicio tiene su propio token unico para enviar logs.
 """
 
 # Definimos un diccionario con tokens validos donde la clave es el token y el valor es el nombre del servicio, esto lo hacemos para validar un token y saber a que servico pertenece.
-TOKENS_VALIDOS = {
-    "Token AUTH_SERVICE_2024": "AuthService",
-    "Token PAYMENT_SERVICE_2024": "PaymentService",
-    "Token EMAIL_SERVICE_2024": "EmailService",
-    "Token ADMIN_2024": "AdminService"
+import os
+
+SERVICIOS = {
+    "AUTH_LOG_TOKEN": "AuthService",
+    "PAYMENT_LOG_TOKEN": "PaymentService",
+    "EMAIL_LOG_TOKEN": "EmailService",
+    "ADMIN_LOG_TOKEN": "AdminService"
 }
+
+def cargar_tokens():
+    valores = [os.environ.get(variable, "").strip() for variable in SERVICIOS]
+    if not all(valores) or len(set(valores)) != len(valores):
+        raise RuntimeError("Configura los cuatro tokens de logging, no vacios y distintos.")
+    return {"Token " + valor: servicio for valor, servicio in zip(valores, SERVICIOS.values())}
+
+TOKENS_VALIDOS = cargar_tokens()
 
 #==============
 # VALIDAR TOKEN
